@@ -1,0 +1,176 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Проверка игры</title><style>body{background:#242036;color:#fce5b9;font:17px/1.65 system-ui;max-width:700px;margin:2em auto;padding:10px}pre{white-space:pre-wrap;color:#91e7cd}</style><h1></h1><pre></pre><script id="logic">
+const H=3600000, M=60000, KEY='gnome-tamagotchi:v1'
+const CONFIG={
+ start:{thirst:80,food:80,energy:80,mood:70}, awake:[-8,-6,-5], sleep:[-3,-2,15],
+ low:20, trend:10, penalty:5, hours:[6,10,18,22], night:1.5,
+ drink:30, cheers:5, mugs:3, windowMin:10, tipsyMin:15, fatigue:2,
+ snacks:{'Крендель':25,'Сухарики':20,'Огурец':22,'Вяленая рыба':30}, salt:5, delight:6, repeat:3,
+ bed:60, lateBed:80, crash:15, rested:95, dawn:7, early:50, wakeCost:15,
+ pokeLimit:5,pokeSec:10,irritation:3,joke:60,auto:70,interval:[2,5],
+ neglect:6, forgive:40, recover:30, factor:0.5,
+ play:20,cost:5,seconds:30,point:2,cap:30,supply:10,bad:3,speed:45,accel:3,spawn:0.68,hazard:.23,
+ goals:[1,100,4,1,1,15,7,5,20,1],saveSec:30
+}
+const C=CONFIG, base=['thirst','food','energy'], keys=[...base,'mood']
+const clamp=n=>Math.min(100,Math.max(0,n)), copy=s=>JSON.parse(JSON.stringify(s))
+function fresh(t,name='Торин Медобород'){
+ return {version:1,name,bornAt:t,lastTick:t,stats:{...C.start},state:'idle',asleep:false,
+ flags:{sulkingSince:null,tipsyUntil:null,zeroSince:{}},
+ history:{lastFoods:[],recentPhrases:[],drinksWindow:[],pokes:[],tasted:[]},
+ counters:{drinks:0,jokesHeard:0,wakeUps:0,night:0,peace:0,rounds:0},
+ achievements:{},miniGame:{best:0},settings:{muted:false}}
+}
+function migrate(d){
+ if(!d||![0,1].includes(d.version)||!Number.isSafeInteger(d.lastTick)||d.lastTick<0||d.lastTick>8e15)throw Error()
+ const s=fresh(d.lastTick)
+ function merge(a,b){
+  for(const k of Object.keys(a)){
+   if(!Object.hasOwnProperty.call(b,k))continue
+   const x=a[k],y=b[k]
+   if(Array.isArray(x)){if(!Array.isArray(y)||y.some(v=>['pokes','drinksWindow'].includes(k)?!Number.isFinite(v):typeof v!=='string'))throw Error();a[k]=y.slice()}
+   else if(x===null){if(y!==null&&!Number.isFinite(y))throw Error();a[k]=y}
+   else if(typeof x==='object'){if(!y||typeof y!=='object'||Array.isArray(y))throw Error();merge(x,y)}
+   else {if(typeof x!==typeof y||typeof x==='number'&&(!Number.isFinite(y)||y<0))throw Error();a[k]=y}
+  }
+ }
+ if(!keys.every(k=>Number.isFinite(d.stats?.[k])&&d.stats[k]>=0&&d.stats[k]<=100))throw Error()
+ merge(s,d);s.version=1
+ if(!s.name.trim()||s.name.length>24||s.bornAt>s.lastTick)throw Error()
+ for(const k of keys){let n=d.flags?.zeroSince?.[k];if(Number.isFinite(n))s.flags.zeroSince[k]=n}
+ C.goals.forEach((_,i)=>{if(d.achievements?.[i])s.achievements[i]=true})
+ if(d.asleep===undefined)s.asleep=d.state==='sleeping'
+ settle(s,s.lastTick);return s
+}
+function restore(raw,t){
+ try{return {data:raw===null?fresh(t):migrate(JSON.parse(raw)),error:false}}
+ catch{return {data:fresh(t),error:true}}
+}
+function period(t){let h=new Date(t).getHours();return C.hours.filter(x=>h>=x).length%4}
+function settle(s,t,morning=false){
+ const f=s.flags,a=s.stats,z=f.zeroSince
+ if(f.tipsyUntil!==null&&t>=f.tipsyUntil){s.asleep=true;f.tipsyUntil=null}
+ if(a.energy<C.crash)s.asleep=true
+ if(s.asleep&&(a.energy>=C.rested||morning&&a.energy>=C.early))s.asleep=false
+ if(s.asleep)f.tipsyUntil=null
+ for(const k of keys){
+  if(a[k]>0)delete z[k]
+  else if(z[k]==null)z[k]=t
+ }
+ if(f.sulkingSince===null&&(a.mood===0||keys.some(k=>t-z[k]>C.neglect*H)))f.sulkingSince=t
+ if(f.sulkingSince!==null&&a.mood>=C.forgive&&base.every(k=>a[k]>C.recover)){
+  f.sulkingSince=null;s.counters.peace++
+ }
+ s.state=f.sulkingSince!==null?'sulking':s.asleep?'sleeping':f.tipsyUntil!==null?'tipsy':'idle'
+}
+function advance(input,now){
+ const s=copy(input),a=s.stats,events={slept:false,woke:false}
+ if(now<=s.lastTick)return {s,events}
+ settle(s,s.lastTick)
+ while(s.lastTick+M<=now){
+  let t=s.lastTick,was=s.asleep,r=was?C.sleep:C.awake
+  base.forEach((k,i)=>{
+   let rate=r[i]
+   if(i===2&&!was)rate*=(period(t)===0?C.night:1)*(s.flags.tipsyUntil?C.fatigue:1)
+   a[k]=clamp(a[k]+rate/60)
+   if(Math.abs(a[k]-Math.round(a[k]))<1e-10)a[k]=Math.round(a[k])
+  })
+  let mean=(a.thirst+a.food+a.energy)/3
+  a.mood=clamp(a.mood+Math.sign(mean-a.mood)*Math.min(C.trend/60,Math.abs(mean-a.mood))-(base.some(k=>a[k]<C.low)?C.penalty/60:0))
+  s.lastTick+=M
+  const d=new Date(s.lastTick)
+  settle(s,s.lastTick,d.getHours()===C.dawn&&d.getMinutes()===0)
+  if(was&&!s.asleep)events.woke=true
+  if(!was&&s.asleep)events.slept=true
+ }
+ return {s,events}
+}
+function act(input,kind,t,value){
+ const s=copy(input),a=s.stats,h=s.history,f=s.flags,c=s.counters
+ const sulk=s.state==='sulking',scale=sulk?C.factor:1
+ const add=(k,n)=>a[k]=clamp(a[k]+n*scale)
+ let line=kind,anim='',ok=true
+ if(s.asleep&&kind!=='wake'&&kind!=='finish'){line='sleeping';ok=false}
+ else switch(kind){
+ case 'drink':
+  add('thirst',C.drink);add('mood',C.cheers);c.drinks++;anim='drinking'
+  h.drinksWindow=h.drinksWindow.filter(x=>x>=t-C.windowMin*M&&x<=t).concat(t)
+  if(h.drinksWindow.length>=C.mugs){f.tipsyUntil=t+C.tipsyMin*M;line='tipsy'}
+  break
+ case 'eat':
+  h.lastFoods=h.lastFoods.concat(value).slice(-C.repeat)
+  if(!h.tasted.includes(value))h.tasted.push(value)
+  if(!period(t))c.night++
+  if(h.lastFoods.length===C.repeat&&h.lastFoods.every(x=>x===value))line='sameFood'
+  add('food',C.snacks[value]);add('thirst',-C.salt);add('mood',C.delight*(line==='sameFood'?.5:1));anim='eating';break
+ case 'sleep':
+  if(a.energy>(period(t)?C.bed:C.lateBed)){line='refuseSleep';ok=false}
+  else s.asleep=true
+  break
+ case 'wake':if(s.asleep){s.asleep=false;c.wakeUps++;add('mood',-C.wakeCost);line='wokenUp'}break
+ case 'poke':
+  h.pokes=h.pokes.filter(x=>x>=t-C.pokeSec*1000&&x<=t).concat(t)
+  if(h.pokes.length>C.pokeLimit){add('mood',-C.irritation);line='angry'}
+  break
+ case 'joke':
+  if(a.mood<C.joke||sulk){line='refuseJoke';ok=false}
+  else {anim='joking';c.jokesHeard++}break
+ case 'play':if(a.energy<C.play){line='miniGameRefuse';ok=false}break
+ case 'finish':{
+  const {beer,food,bad}=value,n=beer+food
+  add('energy',-C.cost);add('mood',Math.min(C.cap,n*C.point)-bad*C.bad)
+  add('thirst',Math.min(C.supply,beer));add('food',Math.min(C.supply,food))
+  s.miniGame.best=Math.max(s.miniGame.best,n);c.rounds++;break
+ }}
+ settle(s,t)
+ if(s.state==='sulking')line='sulk'
+ else if(sulk)line='forgive'
+ return {s,line,anim,ok}
+}
+function age(s){return Math.floor((s.lastTick-s.bornAt)/(24*H))}
+function unlock(input){
+ let s=copy(input),c=s.counters,ids=[]
+ ;[c.drinks,c.drinks,s.history.tasted.length,c.night,c.peace,s.miniGame.best,age(s),c.wakeUps,c.jokesHeard,c.rounds].forEach((v,i)=>{
+  if(v>=C.goals[i]&&!s.achievements[i]){s.achievements[i]=true;ids.push(i)}
+ })
+ return {s,ids}
+}
+const t=new Date(2026,1,3,10).getTime(),night=t+12*H
+let count=0,passed=0,log=[]
+function check(label,fn){
+ count++
+ try{if(!fn())throw Error('Условие не выполнено');passed++;log.push('✓ '+label)}
+ catch(e){log.push('✗ '+label+' — '+e.message)}
+}
+const near=(x,y)=>Math.abs(x-y)<1e-7
+function make(stats={},time=t){let s=fresh(time);Object.assign(s.stats,stats);return s}
+const run=(stats,min)=>advance(make(stats),t+min*M).s
+check('Ноль минут',()=>JSON.stringify(run({},0))===JSON.stringify(fresh(t)))
+check('Одна минута',()=>near(run({},1).stats.thirst,80-8/60)&&near(run({},1).stats.mood,70+10/60))
+check('Восемь часов',()=>{let a=run({},480).stats;return a.energy===40&&a.food===32&&a.thirst===16})
+check('Неделя, сон и пробуждение',()=>{let {s,events}=advance(fresh(t),t+168*H);return age(s)===7&&events.slept&&events.woke&&keys.every(k=>s.stats[k]>=0&&s.stats[k]<=100)&&s.state==='sulking'})
+check('Сон ниже 15',()=>run({energy:15},1).asleep)
+check('Восстановление во сне',()=>{let a=run({energy:10},60).stats;return a.energy===25&&a.thirst===77&&a.food===78})
+check('Ровно шесть часов на нуле',()=>run({food:0},360).state!=='sulking')
+check('Больше шести часов на нуле',()=>run({food:0},361).state==='sulking')
+check('Нулевое настроение',()=>{let s=make({mood:0});settle(s,t);return s.state==='sulking'})
+check('Половина эффекта и прощение',()=>{let s=make({mood:0,thirst:30});settle(s,t);s.stats.mood=38;let r=act(s,'drink',t);return r.s.stats.thirst===45&&r.line==='forgive'&&r.s.counters.peace===1})
+check('30 недостаточно для примирения',()=>{let s=make({food:30,mood:40});s.flags.sulkingSince=t;settle(s,t);return s.state==='sulking'})
+check('Дневной порог сна',()=>!act(make({energy:61}),'sleep',t).ok&&act(make({energy:60}),'sleep',t).s.asleep)
+check('Ночной порог сна',()=>act(fresh(night),'sleep',night).s.asleep&&!act(make({energy:81},night),'sleep',night).ok)
+check('Утреннее пробуждение',()=>{let x=t-3*H-M,s=make({energy:50},x);s.asleep=true;return advance(s,x+M).events.woke})
+function mugs(n){return [0,5,n].reduce((s,i)=>act(s,'drink',t+i*M).s,fresh(t))}
+check('Три кружки за 10 минут',()=>mugs(10).state==='tipsy')
+check('Три кружки за 11 минут',()=>mugs(11).state==='idle')
+check('Сон после медовухи',()=>advance(mugs(10),t+25*M).s.asleep)
+check('Третий крендель',()=>{let s=fresh(t);for(let i=0;i<3;i++)s=act(s,'eat',t,'Крендель').s;return s.stats.mood===85&&s.stats.thirst===65})
+check('Шестой тычок',()=>{let s=fresh(t);for(let i=0;i<6;i++)s=act(s,'poke',t+i*1000).s;return s.stats.mood===67})
+check('Отказ играть',()=>!act(make({energy:19}),'play',t).ok)
+check('Награда, лимиты и штраф',()=>{let r=act(fresh(t),'finish',t,{beer:12,food:13,bad:2}).s;return r.stats.mood===94&&r.stats.energy===75&&r.stats.food===90&&r.stats.thirst===90&&r.miniGame.best===25})
+check('Миграция 0 → 1',()=>migrate({version:0,lastTick:t,stats:C.start}).version===1)
+check('Битый JSON и неверная структура',()=>restore('{',t).error&&restore('{"version":1}',t).error)
+check('Смена суток',()=>{let x=night+H,s=advance(fresh(x),x+2*H).s;return new Date(s.lastTick).getDate()===4&&s.stats.energy===65})
+check('Перевод часов назад',()=>JSON.stringify(advance(fresh(t),t-H).s)===JSON.stringify(fresh(t)))
+check('Достижение сохраняется',()=>{let s=unlock(act(fresh(t),'drink',t).s).s;return restore(JSON.stringify(s),t).data.achievements[0]})
+check('Исходные данные не изменились',()=>{let s=fresh(t);advance(s,t+H);act(s,'drink',t);return JSON.stringify(s)===JSON.stringify(fresh(t))})
+console.log(passed,count,log.filter(x=>x.startsWith('✗')))
+document.querySelector('h1').textContent='Пройдено '+passed+' из '+count;document.querySelector('pre').textContent=log.join('\n');</script></html>
