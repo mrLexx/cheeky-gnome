@@ -1,0 +1,731 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Нахальный гном</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse,#30304b,transparent 73%),#141422;color:#fff0c9;font:15px system-ui,sans-serif}
+main{width:min(100vw,516px);padding:12px;background:#282439;border:3px solid #554258;outline:3px solid #100f1b;box-shadow:0 12px 0 #0e0e19,0 30px 70px #08071899;border-radius:16px}
+header,nav,#meters,footer,.row{display:flex;align-items:center;gap:6px}header{margin-bottom:13px}header div{flex:1;min-width:0}strong,h2{font:bold 23px Georgia,serif;color:#ffdb85}strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}small,footer{font-size:13px;color:#c9b8cb}
+button,input,textarea,select{font:inherit;color:inherit;min-height:44px;min-width:44px;border-radius:8px;padding:7px;background:#43364f;border:2px solid #171424;box-shadow:inset 0 2px #ffffff20,0 3px #15111f}
+button{cursor:pointer;touch-action:manipulation;font-weight:bold}button:hover{background:#594663}button:active{transform:translateY(2px);box-shadow:none}canvas{image-rendering:pixelated;display:block}button canvas{width:26px;margin:auto}
+#meters{gap:9px;margin-bottom:13px}#meters section{flex:1;min-width:0}section div{display:flex;align-items:center;gap:4px;font:bold 17px monospace}section canvas{width:23px}
+section span{font-size:12px;color:#e5d7e4}section i{display:block;margin-top:3px;background:#161323;border:2px solid #141320;height:12px;position:relative}section i:after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 8%,#171423 8% 10%)}b{display:block;height:100%}.low{animation:blink 1s steps(2) infinite}@keyframes blink{50%{opacity:.35}}
+#scene{position:relative;border:3px solid #15121e;border-radius:7px;overflow:hidden}#world{width:100%;touch-action:none;cursor:pointer}
+#speech,#score{position:absolute;left:5%;top:5%;width:90%;text-align:center;pointer-events:none;background:#fff2cd;color:#3b2330;border:2px solid #271828;box-shadow:0 3px #271828;border-radius:6px;padding:8px;font:bold clamp(13px,3.7vw,17px)/1.23 system-ui;min-height:3.5em;display:grid;place-items:center}
+#speech:after{content:'';position:absolute;bottom:-8px;width:13px;height:13px;background:#fff2cd;transform:rotate(45deg);border:solid #271828;border-width:0 3px 3px 0}
+#score{min-height:0;top:2%;padding:4px}
+footer{justify-content:space-between;margin:9px 3px 10px}#status{color:#8fdfb5}nav button{flex:1;padding:7px 0;font-size:13px;background:#48354b}nav canvas{width:40px;margin-bottom:4px}nav button:nth-child(4),.primary{background:#24655f;color:#fff5d5}
+dialog{background:#302940;color:inherit;border:3px solid #8e6959;border-radius:12px;width:min(94%,400px);padding:16px;max-height:90vh}dialog::backdrop{background:#0d0a19ac}dialog button,input,textarea{width:100%;margin:4px 0}input,textarea{background:#1b1729}textarea{height:82px}h2{margin:0 0 12px}p{line-height:1.45}#toast{position:fixed;bottom:15px;background:#ffda8d;color:#301c22;font-weight:bold;padding:10px;border-radius:6px;max-width:95vw;text-align:center;pointer-events:none;z-index:5}
+[hidden]{display:none!important}#debug{padding-top:14px}#debug input{width:23%}#debug button{font-size:13px}
+@media(max-width:480px){main{padding:9px;border-width:2px}strong{font-size:19px}header{gap:3px}nav{gap:3px}nav button{font-size:11px}nav canvas{width:34px}section span{font-size:11px}#meters{align-items:flex-end}#meters{gap:5px}}
+</style>
+<main>
+<header><div><strong id="name"></strong><small id="age"></small></div><button id="cup" aria-label="Достижения"></button><button id="sound" aria-label="Звук"></button><button id="gear" aria-label="Настройки"></button></header>
+<div id="meters"></div>
+<div id="scene"><canvas id="world" width="240" height="184" tabindex="0" aria-label="Гном"></canvas><div id="speech" aria-live="polite"></div><div id="score" hidden></div></div>
+<footer><span id="status"></span><span id="clock"></span></footer>
+<nav></nav><aside id="debug" hidden></aside></main>
+<div id="toast" hidden></div><dialog id="modal"></dialog>
+<script id="logic">
+const H=3600000, M=60000, KEY='gnome-tamagotchi:v1'
+const CONFIG={
+ start:{thirst:80,food:80,energy:80,mood:70}, awake:[-8,-6,-5], sleep:[-3,-2,15],
+ low:20, trend:10, penalty:5, hours:[6,10,18,22], night:1.5,
+ drink:30, cheers:5, mugs:3, windowMin:10, tipsyMin:15, fatigue:2,
+ snacks:{'Крендель':25,'Сухарики':20,'Огурец':22,'Вяленая рыба':30}, salt:5, delight:6, repeat:3,
+ bed:60, lateBed:80, crash:15, rested:95, dawn:7, early:50, wakeCost:15,
+ pokeLimit:5,pokeSec:10,irritation:3,joke:60,auto:70,interval:[2,5],
+ neglect:6, forgive:40, recover:30, factor:0.5,
+ play:20,cost:5,seconds:30,point:2,cap:30,supply:10,bad:3,speed:45,accel:3,spawn:0.68,hazard:.23,
+ goals:[1,100,4,1,1,15,7,5,20,1],saveSec:30
+}
+const C=CONFIG, base=['thirst','food','energy'], keys=[...base,'mood']
+const clamp=n=>Math.min(100,Math.max(0,n)), copy=s=>JSON.parse(JSON.stringify(s))
+function fresh(t,name='Торин Медобород'){
+ return {version:1,name,bornAt:t,lastTick:t,stats:{...C.start},state:'idle',asleep:false,
+ flags:{sulkingSince:null,tipsyUntil:null,zeroSince:{}},
+ history:{lastFoods:[],recentPhrases:[],drinksWindow:[],pokes:[],tasted:[]},
+ counters:{drinks:0,jokesHeard:0,wakeUps:0,night:0,peace:0,rounds:0},
+ achievements:{},miniGame:{best:0},settings:{muted:false}}
+}
+function migrate(d){
+ if(!d||![0,1].includes(d.version)||!Number.isSafeInteger(d.lastTick)||d.lastTick<0||d.lastTick>8e15)throw Error()
+ const s=fresh(d.lastTick)
+ function merge(a,b){
+  for(const k of Object.keys(a)){
+   if(!Object.hasOwnProperty.call(b,k))continue
+   const x=a[k],y=b[k]
+   if(Array.isArray(x)){if(!Array.isArray(y)||y.some(v=>['pokes','drinksWindow'].includes(k)?!Number.isFinite(v):typeof v!=='string'))throw Error();a[k]=y.slice()}
+   else if(x===null){if(y!==null&&!Number.isFinite(y))throw Error();a[k]=y}
+   else if(typeof x==='object'){if(!y||typeof y!=='object'||Array.isArray(y))throw Error();merge(x,y)}
+   else {if(typeof x!==typeof y||typeof x==='number'&&(!Number.isFinite(y)||y<0))throw Error();a[k]=y}
+  }
+ }
+ if(!keys.every(k=>Number.isFinite(d.stats?.[k])&&d.stats[k]>=0&&d.stats[k]<=100))throw Error()
+ merge(s,d);s.version=1
+ if(!s.name.trim()||s.name.length>24||s.bornAt>s.lastTick)throw Error()
+ for(const k of keys){let n=d.flags?.zeroSince?.[k];if(Number.isFinite(n))s.flags.zeroSince[k]=n}
+ C.goals.forEach((_,i)=>{if(d.achievements?.[i])s.achievements[i]=true})
+ if(d.asleep===undefined)s.asleep=d.state==='sleeping'
+ settle(s,s.lastTick);return s
+}
+function restore(raw,t){
+ try{return {data:raw===null?fresh(t):migrate(JSON.parse(raw)),error:false}}
+ catch{return {data:fresh(t),error:true}}
+}
+function period(t){let h=new Date(t).getHours();return C.hours.filter(x=>h>=x).length%4}
+function settle(s,t,morning=false){
+ const f=s.flags,a=s.stats,z=f.zeroSince
+ if(f.tipsyUntil!==null&&t>=f.tipsyUntil){s.asleep=true;f.tipsyUntil=null}
+ if(a.energy<C.crash)s.asleep=true
+ if(s.asleep&&(a.energy>=C.rested||morning&&a.energy>=C.early))s.asleep=false
+ if(s.asleep)f.tipsyUntil=null
+ for(const k of keys){
+  if(a[k]>0)delete z[k]
+  else if(z[k]==null)z[k]=t
+ }
+ if(f.sulkingSince===null&&(a.mood===0||keys.some(k=>t-z[k]>C.neglect*H)))f.sulkingSince=t
+ if(f.sulkingSince!==null&&a.mood>=C.forgive&&base.every(k=>a[k]>C.recover)){
+  f.sulkingSince=null;s.counters.peace++
+ }
+ s.state=f.sulkingSince!==null?'sulking':s.asleep?'sleeping':f.tipsyUntil!==null?'tipsy':'idle'
+}
+function advance(input,now){
+ const s=copy(input),a=s.stats,events={slept:false,woke:false}
+ if(now<=s.lastTick)return {s,events}
+ settle(s,s.lastTick)
+ while(s.lastTick+M<=now){
+  let t=s.lastTick,was=s.asleep,r=was?C.sleep:C.awake
+  base.forEach((k,i)=>{
+   let rate=r[i]
+   if(i===2&&!was)rate*=(period(t)===0?C.night:1)*(s.flags.tipsyUntil?C.fatigue:1)
+   a[k]=clamp(a[k]+rate/60)
+   if(Math.abs(a[k]-Math.round(a[k]))<1e-10)a[k]=Math.round(a[k])
+  })
+  let mean=(a.thirst+a.food+a.energy)/3
+  a.mood=clamp(a.mood+Math.sign(mean-a.mood)*Math.min(C.trend/60,Math.abs(mean-a.mood))-(base.some(k=>a[k]<C.low)?C.penalty/60:0))
+  s.lastTick+=M
+  const d=new Date(s.lastTick)
+  settle(s,s.lastTick,d.getHours()===C.dawn&&d.getMinutes()===0)
+  if(was&&!s.asleep)events.woke=true
+  if(!was&&s.asleep)events.slept=true
+ }
+ return {s,events}
+}
+function act(input,kind,t,value){
+ const s=copy(input),a=s.stats,h=s.history,f=s.flags,c=s.counters
+ const sulk=s.state==='sulking',scale=sulk?C.factor:1
+ const add=(k,n)=>a[k]=clamp(a[k]+n*scale)
+ let line=kind,anim='',ok=true
+ if(s.asleep&&kind!=='wake'&&kind!=='finish'){line='sleeping';ok=false}
+ else switch(kind){
+ case 'drink':
+  add('thirst',C.drink);add('mood',C.cheers);c.drinks++;anim='drinking'
+  h.drinksWindow=h.drinksWindow.filter(x=>x>=t-C.windowMin*M&&x<=t).concat(t)
+  if(h.drinksWindow.length>=C.mugs){f.tipsyUntil=t+C.tipsyMin*M;line='tipsy'}
+  break
+ case 'eat':
+  h.lastFoods=h.lastFoods.concat(value).slice(-C.repeat)
+  if(!h.tasted.includes(value))h.tasted.push(value)
+  if(!period(t))c.night++
+  if(h.lastFoods.length===C.repeat&&h.lastFoods.every(x=>x===value))line='sameFood'
+  add('food',C.snacks[value]);add('thirst',-C.salt);add('mood',C.delight*(line==='sameFood'?.5:1));anim='eating';break
+ case 'sleep':
+  if(a.energy>(period(t)?C.bed:C.lateBed)){line='refuseSleep';ok=false}
+  else s.asleep=true
+  break
+ case 'wake':if(s.asleep){s.asleep=false;c.wakeUps++;add('mood',-C.wakeCost);line='wokenUp'}break
+ case 'poke':
+  h.pokes=h.pokes.filter(x=>x>=t-C.pokeSec*1000&&x<=t).concat(t)
+  if(h.pokes.length>C.pokeLimit){add('mood',-C.irritation);line='angry'}
+  break
+ case 'joke':
+  if(a.mood<C.joke||sulk){line='refuseJoke';ok=false}
+  else {anim='joking';c.jokesHeard++}break
+ case 'play':if(a.energy<C.play){line='miniGameRefuse';ok=false}break
+ case 'finish':{
+  const {beer,food,bad}=value,n=beer+food
+  add('energy',-C.cost);add('mood',Math.min(C.cap,n*C.point)-bad*C.bad)
+  add('thirst',Math.min(C.supply,beer));add('food',Math.min(C.supply,food))
+  s.miniGame.best=Math.max(s.miniGame.best,n);c.rounds++;break
+ }}
+ settle(s,t)
+ if(s.state==='sulking')line='sulk'
+ else if(sulk)line='forgive'
+ return {s,line,anim,ok}
+}
+function age(s){return Math.floor((s.lastTick-s.bornAt)/(24*H))}
+function unlock(input){
+ let s=copy(input),c=s.counters,ids=[]
+ ;[c.drinks,c.drinks,s.history.tasted.length,c.night,c.peace,s.miniGame.best,age(s),c.wakeUps,c.jokesHeard,c.rounds].forEach((v,i)=>{
+  if(v>=C.goals[i]&&!s.achievements[i]){s.achievements[i]=true;ids.push(i)}
+ })
+ return {s,ids}
+}
+const PHRASES={
+greet:'Заходи, раз уж разбудил!|Ну здравствуй, поставщик кренделей!|Сапоги вытри. Бороду я сам.|Усаживайся. Только не на мой ужин.|Я тут главный. Ты за буфетом.|Ты с гостинцами или как всегда?|А вот и мой любимый человек с руками!|Дверь прикрой, пену сдувает.',
+thirsty:'Где моя медовуха, кожаный?|Кружка уже пылью подавилась.|В горле суше, чем в печке.|Жду дождь. Медовый.|Борода просит орошения.|Видишь дно? Вот и я вижу.|Налей, пока я не запел.|Я тут скоро в сухарь превращусь!',
+hungry:'Крендель сам сюда не придёт.|Живот уже рычит на соседей.|А ужин мы тоже в шахте ищем?|Пахнет рыбой. Или я мечтаю?|Сухарик бы на зубок.|Пустое брюхо громче кузницы.|Огурец найдётся?|Я уже стол посолил.',
+sleepy:'Подушка зовёт по имени.|Веки тяжелее наковальни.|Зеваю аж до сапог.|Одним глазком посплю.|Пора в берлогу.|Кровать сама себя не согреет.|Устал даже ворчать.|Где мой ночной колпак?',
+refuseSleep:'Спать? Я тебе что, эльф?|Я ещё вчера не догулял!|Сначала утоми меня.|Подушка подождёт.|Сам ложись. Я покараулю сыр.|Я только бороду взбодрил!|Во мне ещё три смены сил.|Храп нынче по записи.',
+wokenUp:'Я почти поймал тот сыр!|С тебя новый сон.|Кто тут отменил утро наоборот?|Я только начал храпеть в тон!|Куда пожар? Где ведро?|Ещё бы пять часиков…|Ты мне сон на самом тосте оборвал!|У меня подушка в свидетелях!',
+poke:'Руки прочь от бороды!|Щекотно же!|Кнопка ниже, умник.|Палец сдаёшь в аренду?|Потрогал легенду? Доволен?|Я тоже так умею.|Мимо кренделя.|Борода на месте, проверено.',
+angry:'Палец устанет раньше!|Ну хватит уже.|Ещё тычок и я в отпуск.|Дырку протрёшь!|Уйми указательный.|С тебя налог за тычки.|Не стучи, открыто!|Отстань от колпака!',
+joke:'Мой рост идеален. До пола достаю!|Борода у меня с запасом. На зиму.|Эльф ушёл за солью. Лес до сих пор прощается.|Шахта зовёт. Я притворился эхом.|У меня одна слабость. Кружки с дыркой сверху.|Мой будильник храпит в унисон.|Мерил бороду. Рулетка сдалась.|Я на диете. Крендели беру с дыркой.|В шахте темно, зато совесть не видно.|Эльф взял кирку. Для пробора.|Я вырос за лето. В ширину.|Медовуха без пены — грустный суп.|Золото молчит. За это и люблю.|Борода — карман для позднего ужина.|Кто рано встаёт, тот мне мешает.|Тролль сказал, я мелочь. Я звякнул.|Купил лестницу. Теперь смотрю свысока.|Вчера зарыл клад. Сегодня ищу лопату.|У эльфа острый слух. А у меня сыр.|Я не заблудился. Я расширяю шахту.|Усы растут к свету. Борода знает путь в погреб.|Воду я уважаю. Из неё варят медовуху.|Открыл жилу. Оказалось, в сыре.|Мой колпак выше моих амбиций. Чуть-чуть.|Купил зеркало. Какой там красавец!|Борода седая от муки. Улики съедены.|Эльф считает звёзды. Я считаю сдачу.|В шахте нашёл себя. Опять за работой.|На дне кружки истины нет. Проверил трижды.|У нас с бочкой крепкие обручи дружбы.',
+refuseJoke:'Смешно будет после ужина.|Муза ушла за мёдом.|С таким настроем только цены объявлять.|Я сегодня серьёзный гном.|Шутки кончились. Есть ворчание.|Сначала развесели меня.|Комик на обеде.|Хохотун во мне спит.',
+sulk:'Угу.|Ну-ну.|Переживу.|Как скажешь.|И что?|Подумаю.|М-да.|Вижу.',
+forgive:'Ладно, так и быть. Но я всё запомнил.|Мир. На моих условиях.|Борода тебя прощает.|Живи уж.|Всё, я оттаял.|Ладно, садись рядом.|Забудем. До ужина.|Можешь снова звать меня другом.',
+tipsy:'Ик! Кто качает пол?|Две кружки? А вижу шесть!|Ик! Спой со мной!|Ноги пошли вразнобой.|Эй, пол, стой смирно!|Ик! Ты мне как родной!|Колпак съехал или мир?|За дружбу с табуреткой!',
+sameFood:'Опять одно и то же?|В буфете одна полка?|Фантазия как у тролля.|Я это уже наизусть жую.|А меню сменится?|Третий акт одной закуски.|Да я сам скоро так выглядеть буду.|Повар заело?',
+miniGameRefuse:'Сил только на зевок.|Лови меня, я падаю.|Сначала вздремну.|Бегать? В таком виде?|Ноги ушли на покой.|Сначала сон, потом спорт.|Я сейчас даже шапку не поймаю.|Подзаряди гнома сном.',
+veggieCaught:'Фу, морковка!|Убери ботву!|Я тебе заяц?|Кто позвал огород?|Верните крендель!|Мимо рта, прошу!|Коварный корнеплод!|Опять витамины!',
+returnSummary:'Тебя не было {t}. Я {s}.|За {t} я {s}.|Прошло {t}. Я {s}.|Целых {t} без тебя! Я {s}.|Ждал тебя {t}. Я {s}.|Где ты был {t}? Я {s}.|За эти {t} я {s}.|Ого, уже {t}! Я {s}.',
+night:'Ночью тише жуй.|Луна похожа на сыр.|Сверчок опять солирует.|Звёзды на месте.|Ночная смена у свечки.|Тс-с, соседи спят.|Темнота — друг шахтёра.|Полночный перекус?',
+drink:'Налил — молодец. Постой рядом.|Вот это я понимаю!|За мою бороду!|Сладко пошла!|Пены в самый раз.|Бульк! И мир добрее.|Кружка снова при деле.|Мёд что надо!',
+eat:'Хрусть!|Вот теперь порядок.|Соль к лицу повару.|Годится. Давай ещё.|Оставлю крошку на потом.|За обе щёки!|Славный кусок.|Пальцы целы? Повезло.',
+sleep:'Храп включаю.|До завтра!|Не скучай без меня.|Снись мне, бочка.|Гашу глаза.|Всё, я в норку.|Тихий час объявляю.|Посторожи бороду.',
+sleeping:'Хр-р-р…|Я сплю вообще-то.|Это всё сон…|Тише, я богат…|М-м-м, крендель…|Хр-р… ещё одну…|Потом…|Утром разберёмся…',
+play:'Ловлю всё, кроме моркови!|Берегись, буфет!|За кренделями!|Кидай сюда!|Сейчас покажу класс.|Держи колпак!|Только без ботвы!|Понеслась!'
+}
+for(const k in PHRASES)PHRASES[k]=PHRASES[k].split('|')
+// Пиксельные рисунки. Одна буква соответствует одному цвету.
+const ink='#241827',gold='#ffd46b',cream='#fff0c3'
+const palette={x:ink,w:'#fff8dc',c:'#eacba1',s:'#b88d7e',b:'#77506a',r:'#d73534',h:'#ff6842',d:'#8e2335',y:gold,o:'#e98929',a:'#99452a',p:'#ffac70',n:'#e36a4c',g:'#299780',t:'#66dec0',u:'#205163',l:'#6ccffa',v:'#8366cb',f:'#ff6680'}
+const icons={
+drink:`..wwww.ww...
+.wwwwwwwww..
+wwcwwwwcww..
+.oyoyyyyaaa.
+.oyoyyyoa.a.
+.oyoyyyoa.a.
+.oyoyyyoa.a.
+.oyoyyyoaaa.
+.oyoyyyoa...
+.ccwwwwwc...
+.sccccccs...`,
+eat:`..ooo..ooo..
+.oyyyoyyyyo.
+oyw.oyyo.wyo
+oy..oyyo..yo
+oyooy..yooyo
+.oyyooooyyo.
+.ooyyyyyyoo.
+oyyo....oyyo
+.oyyw..wyyo.
+..ooyyyyoo..
+....oooo....`,
+sleep:`.....yy.....
+...yyy......
+..ywy....y..
+.ywy....yyy.
+.yyy.....y..
+oyyy........
+oyyyy......y
+.oyyyy....yy
+.oyyyyyyyyy.
+..ooyyyyyy..
+....oooo....`,
+wake:`.....y......
+.y...y...y..
+..y.....y...
+....yyy.....
+...yyyyy....
+yy.yyyyy.yy.
+...yyyyy....
+....yyy.....
+..y.....y...
+.y...y...y..
+.....y......`,
+play:`...tttttt...
+.ttccccccct.
+.twwwwwwwwt.
+twxxwwwwrwwt
+txxxxwwwwwrt
+twxxwwgwwwwt
+twwwwwwwwwwt
+twwwttttwwwt
+twwt....twwt
+.tt......tt.`,
+joke:`....yyy.....
+..yyyyyyy...
+.yyyyyyyyy..
+yyxxxyyyxxyy
+yyyyyyyyyyyy
+yyynyyyyynyy
+oyxxxxxxxxyo
+.yyxwwwwxyy.
+.oyyxffxyyo.
+..ooyyyyoo..
+....oooo....`,
+thirst:`...l...
+..wl...
+..wll..
+.wllll.
+lwlllll
+llllllt
+.llllt.
+..ttt..`,
+food:`....ooo.
+..oyyoyo
+.oyyyoyo
+.oyyyyo.
+..ooo...
+.wc.....
+ww......
+.w......`,
+energy:`...yyy.
+..yyy..
+.yyy...
+yyyyyyy
+...yyy.
+..yyy..
+..yy...
+.y.....`,
+mood:`.ff..ff.
+fwffffff
+ffffffff
+rffffffr
+.rffffr.
+..rffr..
+...rr...`,
+bad:`...g..t..g.
+...gggtgg..
+.....gg....
+...oooooo..
+...yyoooo..
+...oooaao..
+...oyooo...
+....ooo....
+....oao....
+....oo.....
+....o......`,
+cup:`.yyyyyyyy.
+yyoyyyyoyy
+y.oyyyo..y
+yyoyyyo.yy
+.yyoyyoyy.
+...oyyo...
+....yo....
+...oyyo...
+..yyyyyy..`,
+sound:`.....w....
+....ww..w.
+...www...w
+wwwwww.w.w
+wwwwww.w.w
+wwwwww.w.w
+...www...w
+....ww..w.
+.....w....`,
+mute:`.....w....
+....ww....
+...www....
+wwwwww.r.r
+wwwwww..r.
+wwwwww.r.r
+...www....
+....ww....
+.....w....`,
+gear:`....cc....
+.c.cccc.c.
+.ccwwwwcc.
+.cwwwwwwc.
+ccww..wwcc
+ccww..wwcc
+.cwwwwwwc.
+.ccwwwwcc.
+.c.cccc.c.
+....cc....`}
+const head=`...................xxxxxx......
+................xxxhhhhrrx.....
+..............xxhhhrrrrrrdx....
+............xxhhrrrrrddrrdx....
+...........xhhrrrrrrrdxxrdx....
+..........xhrrrrrrrrrrx.xx.....
+.........xhrrrrrrrrrrrdx.......
+........xhrrrrrrrrrrrrrdx......
+.......xhrrrrrrrrrrrrrrdx......
+......xhrrrrrrrrrrrrrrrrdx.....
+......xrrrrrrrrrrrrrrrrrdx.....
+.....xrrrrrrrrrrrrrrrrrrddx....
+.....xrrrrrrrrrdddddddddddx....
+....xddddxxxxxxhhhhhhhhhhhxx...
+....xxxxxhhhhrrrrrrrrrrrrrrx...
+...xhhhrrrrrrrrrrrrrrrrrrrrdx..
+...xrrrrrrrrrrrrrdddddddddddx..
+...xddddxxxxxxxxxxxxxxxxxxxx...
+....xxxxccwwwwppppppwwwwccx....
+..xxxcwwpppcwwppppppwwcppwxxx..
+..xppcwppppppppppppppppppwppx..
+..xnpwwpppxxppppppppxxpppwpnx..
+...xnwwpppxwppppppppxwppwwnx...
+....xwwwnnxxpphhhhppxxnnwwx....
+....xcwwwppphhpppphhpppwwwx....
+....xcwwwwwwhppwwpphwwwwwwx....
+....xcwwwwwwhpppppphwwwwwcx....
+....xscwwwcccnnnnnncccwwwsx....
+.....xcwwccwwwxxxxwwwccwcx.....
+.....xcccwwwxxxxxxxwwwcccx.....
+......xcwwwccwwwwwwccwwcx......
+......xscwwwwwwwwwwwwwcsx......
+.......xcwwwcwwwwcwwwccx.......
+........xscwwcwwwwwwcsx........
+.........xccwwwwwcwccx.........
+...........xccwwwwcx...........
+............xscwwcx............
+..............xccx.............
+...............xx..............`
+let ctx
+function rect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(Math.round(x),Math.round(y),w,h)}
+function sprite(data,x,y,z=1){
+ data.split('\n').forEach((row,i)=>[...row].forEach((letter,j)=>{
+  if(palette[letter])rect(x+j*z,y+i*z,z,z,palette[letter])
+ }))
+}
+function icon(id){let el=document.createElement('canvas');el.width=el.height=14;ctx=el.getContext('2d')
+ let rows=icons[id].split('\n');sprite(icons[id],(14-rows[0].length)>>1,(14-rows.length)>>1);ctx=pen;return el}
+function box(x,y,w,h,c,b=ink,n=2){rect(x,y,w,h,b);rect(x+n,y+n,w-2*n,h-2*n,c)}
+function room(p,t){
+ const dark=p===0,light=p===3||dark
+ rect(0,0,240,184,'#321c2a')
+ for(let i=0;i<10;i++){
+  let y=i*14
+  rect(0,y,240,12,light?'#613032':'#834332');rect(0,y,240,2,light?'#824137':'#a85b39')
+  rect(0,y+10,240,2,'#502535')
+  for(let j=0;j<11;j++)rect((i*71+j*39)%236,y+4+j%5,4+j%10,1,'#512537')
+ }
+ for(let x of [3,83,151,226]){
+  box(x,0,12,142,'#522532');rect(x+2,0,2,138,'#995036')
+  for(let y of [15,123])box(x+2,y,8,7,'#ad7050',ink,1)
+ }
+ box(14,32,68,79,'#a15b38');box(18,36,60,71,'#472739')
+ let sky=[['#242655','#65518b','#d4e5ff'],['#f59873','#ffdd8f','#fff8c4'],['#51b7cd','#ffefbc','#fff5a8'],['#9b527c','#ffa45d','#ffe080']][p]
+ for(let i=0;i<7;i++)rect(21,39+i*9,54,10,i<4?sky[0]:sky[1])
+ rect(58,54,10,14,sky[2]);rect(56,56,14,10,sky[2])
+ if(dark){rect(56,54,8,10,sky[0]);for(let i=0;i<16;i++)rect(23+i*23%49,42+i*7%30,1,1,cream)}
+ else for(let x of [23,50]){rect(x,66,21,2,cream);rect(x+4,64,7,2,cream)}
+ for(let i=0;i<54;i++){
+  let y=Math.round(68+Math.abs(i-15)*.85)
+  rect(21+i,y,1,104-y,dark?'#474477':'#718da5');if(y<76)rect(21+i,y,1,4,cream)
+ }
+ for(let i=0;i<9;i++){
+  let x=25+i*6,y=73+(i*7%14)
+  for(let j=0;j<10;j++)rect(x-(j>>1),y+j*2,1+2*(j>>1),104-y-2*j,i%2?'#154052':'#236070')
+ }
+ rect(46,37,4,68,'#482335');rect(19,72,59,3,'#482335')
+ box(10,106,76,7,'#ad6038');rect(13,107,70,1,'#f8a95a')
+ // Полки, бутылки и очаг
+ for(let y of [55,88]){
+  box(163,y,63,7,'#ac5934');rect(165,y+1,59,1,'#f7ad5a')
+  for(let i=0;i<4;i++){
+   let x=168+i*14,b=y-14-(i*5+y)%7,c=['#299780','#b64932','#517497','#da872c'][i]
+   box(x+3,b,6,9,c,ink,1);box(x,b+6,12,y-b-6,c,ink,1);rect(x+4,b,4,2,gold);rect(x+2,b+8,2,4,cream);rect(x+2,y-6,8,3,'#ffb866')
+  }
+ }
+ for(let j=0;j<4;j++)for(let i=0;i<4;i++){
+  let x=165+i*18-(j%2)*5,y=101+11*j
+  box(x,y,18,11,'#604252',ink,1);rect(x+1,y+1,16,2,'#9b6760')
+ }
+ box(157,96,83,8,'#a65235');box(179,113,41,33,'#321a29')
+ for(let i=0;i<8;i++){
+  let x=181+4*i,h=5+Math.round((1+Math.sin(t/160+i*7))*5)+i%3*3
+  rect(x,140-h,5,h,'#fa5328');rect(x+1,145-h,4,h-4,'#ffab27');rect(x,143-h/2,4,Math.floor(h/2),gold)
+ }
+ for(let i=0;i<6;i++){
+  let y=141+i*8;rect(0,y,240,7,['#894031','#a55332','#894031'][i%3])
+  rect(0,y,240,1,'#c57342')
+  for(let j=0;j<4;j++){let x=(i*35+j*71)%253;rect(x,y,2,8,ink);rect(x+4,y+3,10,1,'#612832')}
+ }
+ for(let i=0;i<16;i++){
+  let w=2*Math.round(47*Math.sqrt(1-(i/16)**2))
+  for(let k of [-1,1]){
+   let y=164+i*k
+   rect(120-w,y,w*2,1,ink);rect(123-w,y,w*2-6,1,i>12?'#b43936':i===12?'#ffb552':'#82273a')
+  }
+ }
+ for(let x of [53,64,75,165,176,187]){rect(x-3,163,7,3,'#df793a');rect(x-1,161,3,7,gold)}
+ // Бочка со свечой
+ box(4,119,38,38,'#9c5030');for(let x=8;x<39;x+=7)rect(x,121,2,34,'#67302d')
+ for(let y of [124,144]){box(3,y,40,7,'#655065');rect(6,y+2,35,1,'#b49580')}
+ for(let x of [14,26,222]){
+  let y=x===222?95:118
+  box(x,y-11,7,12,'#ffd77c',ink,1);rect(x+3,y-13,1,3,ink)
+  if(light){rect(x+2,y-18,3,6,gold);rect(x+3,y-20,2,6,cream)}
+  if(light)glow(x+3,y-13,22)
+ }
+ glow(199,133,light?54:31)
+}
+function glow(x,y,r){let g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,'#ffb73266');g.addColorStop(1,'#ff782000');rect(x-r,y-r,2*r,2*r,g)}
+function gnome(x,t,mode){
+ const sleep=mode==='sleeping',back=mode==='sulking',play=mode==='playing',z=play?1:2
+ ctx.save();ctx.translate(Math.round(x),play?180:166);ctx.scale(z,z)
+ rect(-17,-2,34,3,'#451e2d')
+ if(sleep){ctx.translate(-46,-17);ctx.rotate(Math.PI/2)}
+ if(back)ctx.translate(0,6)
+ for(let i of [-12,2]){
+  box(i,-9,11,9,'#76392c',ink,1);rect(i+2,-4,6,1,'#bb6941')
+ }
+ ctx.translate(mode==='tipsy'?Math.round(3*Math.sin(t/360)):0,Math.round(Math.sin(t/450))-(mode==='joking'?2:0))
+ box(-12,-19,25,12,'#267f77');box(-11,-9,23,4,'#723331',ink,1);box(-3,-10,7,5,gold,ink,1)
+ for(let i of [-16,10])box(i,-19,8,10,'#389e82',ink,1)
+ let rows=head.split('\n')
+ sprite(rows.slice(0,back?18:39).join('\n'),-16,-45)
+ if(back){
+  box(-12,-27,24,12,'#bb8876',ink,1)
+  for(let i=-10;i<12;i+=4)rect(i,-26,2,9,'#e1ba91')
+  box(-11,-15,23,9,'#206864',ink,1)
+  for(let i of [-16,11]){box(i,-15,7,7,'#2ea58b',ink,1);rect(i+1,-16,4,2,'#ffab78')}
+ }else{
+  if(sleep||t%4400<165||mode==='joking')for(let i of [-6,4]){rect(i,-24,2,3,palette.p);rect(i-1,-23,4,1,ink)}
+  if(mode==='joking')rect(-3,-16,7,1,cream)
+  const eating=mode==='eating',drink=mode==='drinking',lift=eating||drink
+  let hx=lift?2:13,hy=lift?-20+Math.round(Math.sin(t/75)):-12
+  if(t%8900<900&&!sleep&&!play){
+   box(-15,-14,9,7,'#389e82',ink,1)
+   box(-10,-15+Math.round(Math.sin(t/65)),7,6,palette.p,ink,1)
+  }else box(-16,-12,7,6,palette.p,ink,1)
+  box(hx-3,hy,7,6,palette.p,ink,1)
+  if(!sleep){box(hx,hy-6,12,12,ink,ink,1);sprite(icons[eating?'eat':'drink'],hx,hy-6)}
+ }
+ ctx.restore()
+ if(sleep||mode==='tipsy'){ctx.fillStyle=cream;ctx.font='bold 10px monospace';ctx.fillText(sleep?'Z z':'Ик!',x+13,108-Math.floor(t/110)%23)}
+}
+const $=id=>document.getElementById(id),world=$('world'),pen=world.getContext('2d'),modal=$('modal'),speech=$('speech')
+ctx=pen
+let choosingName=false,s,anim='',until=0,round=null,typing,hideTimer,audio,warning='',speed=1,anchor=Date.now(),virtual=anchor
+const now=()=>virtual+(Date.now()-anchor)*speed
+const badges=['Первая кружка','Сотая кружка','Гурман','Совиный режим','Терпила','Рекордсмен','Неделя вместе','Не буди лихо','Душа компании','Ловкие руки']
+const hints=['Выпить кружку','Выпить 100 кружек','Попробовать все закуски','Поесть ночью','Помириться','Поймать 15 угощений за раунд','Прожить 7 дней','Разбудить гнома 5 раз','Услышать 20 шуток','Завершить раунд']
+const title=['Медовуха','Сытость','Бодрость','Настроение']
+const states={idle:'Бодрствует',tipsy:'Навеселе',sleeping:'Спит',sulking:'В обиде',playing:'Лови закусь'}
+const pick=a=>a[Math.floor(Math.random()*a.length)]
+function plural(n,forms){return n+' '+forms[n%100>=11&&n%100<=14?2:n%10===1?0:n%10>=2&&n%10<=4?1:2]}
+// Звук
+function enableAudio(){
+ try{if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)()
+ if(audio.state==='suspended')audio.resume().catch(()=>{})}catch{}
+}
+for(let e of ['pointerdown','keydown','click'])document.addEventListener(e,enableAudio,true)
+function tone(type){
+ if(!audio||s.settings.muted)return
+ let track={drink:[196,330,247,440],eat:[940,110,720,120],sleep:[125,110,98,80],bad:[145,90],award:[523,659,784,1047],catch:[660,880],play:[392,523,784]}[type]||[300]
+ track.forEach((f,i)=>{
+  let o=audio.createOscillator(),g=audio.createGain(),d=type==='sleep'?.22:type==='eat'?.04:.09,t=audio.currentTime+i*d
+  o.type=type==='eat'?'sawtooth':type==='drink'?'triangle':'square';o.frequency.value=f
+  g.gain.setValueAtTime(.043,t);g.gain.exponentialRampToValueAtTime(.001,t+d)
+  o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+d)
+ })
+}
+let messages=[],busy=false
+function toast(msg){
+ messages.push(msg);if(busy)return
+ function show(){busy=!!messages.length;$('toast').hidden=!busy
+ if(busy){$('toast').textContent=messages.shift();setTimeout(show,2600)}}
+ show()
+}
+function save(){
+ if(choosingName)return
+ try{localStorage.setItem(KEY,JSON.stringify(s))}
+ catch{if(!warning){warning='Память недоступна. Экспортируйте игру в настройках.';toast(warning)}}
+}
+function say(key,args={}){
+ let h=s.history,arr=PHRASES[key],str=pick(arr.filter(x=>!h.recentPhrases.slice(-4).includes(x)))||arr[0]
+ h.recentPhrases=h.recentPhrases.slice(-3).concat(str)
+ str=str.replace('{t}',args.t).replace('{s}',args.s)
+ clearInterval(typing);clearTimeout(hideTimer);speech.hidden=false;speech.textContent=''
+ let i=0;typing=setInterval(()=>{speech.textContent=str.slice(0,++i);if(i>=str.length)clearInterval(typing)},26)
+ hideTimer=setTimeout(()=>speech.hidden=true,Math.max(7000,str.length*110))
+}
+function summary(ms,ev){
+ let words=[]
+ if(ev.woke)words.push('выспался')
+ if(s.asleep)words.push('задремал')
+ if(s.stats.food<C.low)words.push('проголодался')
+ if(s.stats.thirst<C.low)words.push('хочу пить')
+ if(s.state==='sulking')words.push('обиделся')
+ say('returnSummary',{t:ms>=H?Math.floor(ms/H)+' ч':Math.floor(ms/M)+' мин',s:words.join(', ')||'стерёг припасы'})
+}
+function tick(returned=false){
+ const t=now(),gap=t-s.lastTick,old=s.state
+ if(gap<M)return
+ const result=advance(s,t);s=result.s
+ if(returned&&!round)summary(gap,result.events)
+ else if(old==='sulking'&&s.state!==old)say('forgive')
+ else if(!round&&s.state!==old)say(({sleeping:'sleep',sulking:'sulk',idle:'greet'})[s.state]||'greet')
+ refresh()
+}
+function refresh(){
+ let awards=unlock(s);s=awards.s
+ for(let i of awards.ids){toast('★ '+badges[i]);tone('award')}
+ if(awards.ids.length)save()
+ $('name').textContent=s.name;$('age').textContent=plural(age(s),['год','года','лет'])+' · Рекорд '+s.miniGame.best
+ $('sound').replaceChildren(icon(s.settings.muted?'mute':'sound'))
+ $('sound').setAttribute('aria-pressed',String(!s.settings.muted))
+ keys.forEach(k=>{
+  let el=$(k),n=s.stats[k];el.querySelector('output').textContent=Math.round(n)
+  el.querySelector('b').style.width=n+'%';el.classList.toggle('low',n<C.low)
+ })
+ let st=round?'playing':s.state
+ $('status').textContent='◆  '+states[st]+(st==='sulking'&&s.asleep?' · Спит':'')
+ $('clock').textContent=['Ночь','Утро','День','Вечер'][period(now())]+' · '+new Date(now()).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})
+ $('bed').replaceChildren(icon(s.asleep?'wake':'sleep'),s.asleep?'Разбудить':'Спать')
+}
+function action(kind,v){
+ if(round){toast('Сначала долови закуску!');return}
+ tick()
+ const prior=s.state,r=act(s,kind,now(),v);s=r.s
+ if(prior!==s.state&&s.state==='tipsy')talk=nextTalk()
+ if(kind==='play'&&r.ok)startGame()
+ else{
+  anim=r.anim;until=performance.now()+1550
+  say(r.line);tone(!r.ok||['angry','wokenUp','sulk','sameFood'].includes(r.line)?'bad':kind)
+ }
+ refresh();save()
+}
+function panel(html,buttons=[],fixed=false){
+ modal.innerHTML=html
+ for(let [label,fn] of buttons){let b=document.createElement('button');b.textContent=label;b.onclick=fn;modal.append(b)}
+ if(!fixed){let b=document.createElement('button');b.textContent='Закрыть';b.onclick=()=>modal.close();modal.append(b)}
+ modal.oncancel=e=>{if(fixed)e.preventDefault()}
+ if(!modal.open)modal.showModal()
+}
+function welcome(){
+ choosingName=true
+ panel('<h2>Нахальный гном</h2><label>Как зовут гнома?<input id="rename" maxlength="24"></label><small>Имя можно изменить в настройках.</small>',[['Начать игру',()=>{
+  choosingName=false;let name=$('rename').value.trim();s=fresh(now(),name||undefined);if(warning.includes('повреждено'))warning='';modal.close();say('greet');refresh();save()
+ }]],true)
+ $('rename').value=s.name;modal.querySelector('button').className='primary';modal.querySelector('button').focus()
+ $('rename').onkeydown=e=>{if(e.key==='Enter')modal.querySelector('button').click()}
+}
+function settings(){
+ panel('<h2>Настройки</h2><input aria-label="Имя гнома" maxlength="24" id="rename"><button id="apply">Сохранить имя</button><p>Скопируйте текст сохранения или вставьте свой JSON для импорта.</p><textarea id="json" aria-label="Сохранение"></textarea><small id="note"></small>',[
+ ['Выделить для копирования',()=>{$('json').focus();$('json').select()}],
+ ['Импортировать',()=>{
+  try{s=migrate(JSON.parse($('json').value))}catch{$('note').textContent='Не удалось прочитать сохранение.';return}
+  modal.close();tick(true);refresh();save();toast('Игра загружена')
+ }],
+ ['Начать заново',()=>panel('<h2>Начать заново?</h2><p>Прогресс и рекорд будут потеряны.</p>',[['Да, сбросить игру',()=>{s=fresh(now());refresh();save();welcome()}],['Отмена',settings]],true)]
+ ])
+ $('rename').value=s.name;$('json').value=JSON.stringify(s);$('note').textContent=warning
+ $('apply').onclick=()=>{s.name=$('rename').value.trim()||s.name;refresh();save();$('json').value=JSON.stringify(s);$('note').textContent='Имя сохранено'}
+}
+function controls(){
+ for(let id of ['cup','gear'])$(id).append(icon(id))
+ $('gear').onclick=()=>round?toast('Настройки доступны после раунда'):settings()
+ $('cup').onclick=()=>round?toast('Достижения доступны после раунда'):panel('<h2>Достижения · '+Object.keys(s.achievements).length+'/10</h2>'+badges.map((b,i)=>'<p>'+(s.achievements[i]?'★ ':'◇ ')+b+'<br><small>'+hints[i]+'</small></p>').join(''))
+ $('sound').onclick=()=>{s.settings.muted=!s.settings.muted;refresh();save();tone('catch')}
+ keys.forEach((k,i)=>{
+  let el=document.createElement('section');el.id=k;if(k==='thirst')el.title='Жажда утолена'
+  el.innerHTML='<div><output></output></div><span>'+title[i]+'</span><i><b></b></i>'
+  el.firstChild.prepend(icon(k));el.querySelector('b').style.background=['#63c5ef','#f3ab53','#ffdd67','#ff738a'][i];$('meters').append(el)
+ })
+ ;['drink','eat','sleep','play','joke'].forEach((k,i)=>{
+  let el=document.createElement('button');el.append(icon(k),['Налить','Закуска','Спать','Играть','Шутка'][i]);if(i===2)el.id='bed'
+  el.onclick=()=>{
+   if(round||s.asleep&&i!==2)return action(k)
+   if(i===1)panel('<h2>Чем угостить?</h2><p>Каждая закуска вызывает жажду (−5).</p>',Object.entries(C.snacks).map(([v,n])=>[v+'  +'+n,()=>{modal.close();action('eat',v)}]))
+   else if(i===3&&s.stats.energy>=C.play)panel('<h2>Лови закусь</h2><p>За 30 секунд поймай как можно больше кружек и кренделей. Морковь портит настроение!</p><p>Веди пальцем по сцене или нажимай слева и справа. На клавиатуре используй ← → или A и D.</p>',[['Поехали!',()=>{modal.close();action('play')}]])
+   else action(i===2&&s.asleep?'wake':k)
+  };document.querySelector('nav').append(el)
+ })
+}
+// Раунд использует время активной вкладки
+let held=new Set(),drag=null
+function startGame(){
+ round={x:120,target:120,time:0,last:performance.now(),next:0,items:[],beer:0,food:0,bad:0}
+ clearInterval(typing);speech.hidden=true;$('score').hidden=false;tone('play');world.focus()
+}
+function step(t){
+ const g=round,dt=Math.max(0,(t-g.last)/1000);g.last=t;g.time+=dt
+ const direction=Number(held.has('ArrowRight')||held.has('KeyD'))-Number(held.has('ArrowLeft')||held.has('KeyA'))
+ if(direction)g.target=g.x+direction*150*dt
+ g.x=Math.max(18,Math.min(222,g.x+Math.sign(g.target-g.x)*Math.min(190*dt,Math.abs(g.target-g.x))))
+ if(g.time>=g.next){g.next+=C.spawn;g.items.push({x:16+Math.random()*208,y:-24,id:Math.random()<C.hazard?'bad':pick(['drink','eat'])})}
+ rect(0,0,240,184,'#170e285e')
+ g.items=g.items.filter(o=>{
+  let prev=o.y;o.y+=dt*(C.speed+g.time*C.accel)
+  if(o.y>=130&&prev<=171&&Math.abs(o.x-g.x)<23){
+   if(o.id==='bad'){g.bad++;tone('bad');g.msg=pick(PHRASES.veggieCaught.filter(x=>x!==g.msg));g.exp=g.time+1}
+   else{g[o.id==='eat'?'food':'beer']++;tone('catch')}
+   return false
+  }
+  sprite(icons[o.id],Math.round(o.x)-12,Math.round(o.y)-12,2);return o.y<200
+ })
+ gnome(g.x,t,'playing')
+ $('score').textContent=Math.ceil(Math.max(0,C.seconds-g.time))+' с  ·  Счёт '+(g.beer+g.food)+(g.exp>g.time?'  ·  '+g.msg:'')
+ if(g.time>=C.seconds){
+  const before=s.stats.mood,r=act(s,'finish',now(),g);s=r.s;round=null;held.clear();drag=null
+  $('score').hidden=true;refresh();save()
+  let delta=Math.round(s.stats.mood-before)
+  panel('<h2>Счёт '+(g.beer+g.food)+' · Рекорд '+s.miniGame.best+'</h2><p>Кружки '+g.beer+' · Крендели '+g.food+' · Морковь '+g.bad+'</p><p>Настроение '+(delta>=0?'+':'')+delta+'</p>')
+  say(['forgive','sulk'].includes(r.line)?r.line:'greet')
+ }
+}
+function pos(e){let b=world.getBoundingClientRect();return (e.clientX-b.left)*240/b.width}
+world.onpointerdown=e=>{
+ if(!round){let b=world.getBoundingClientRect(),y=(e.clientY-b.top)*184/b.height;if(Math.abs(pos(e)-120)<52&&y>=65&&y<180)action('poke');return}
+ world.setPointerCapture(e.pointerId);drag=pos(e);round.target=round.x+(drag<120?-38:38)
+}
+world.onpointermove=e=>{if(round&&drag!==null&&Math.abs(pos(e)-drag)>2)round.target=pos(e)}
+world.onlostpointercapture=world.onpointercancel=world.onpointerup=()=>drag=null
+window.onkeydown=e=>{
+ if(round&&['KeyA','KeyD','ArrowLeft','ArrowRight'].includes(e.code)){held.add(e.code);e.preventDefault()}
+ else if(!round&&e.target===world&&e.key==='Enter')action('poke')
+}
+window.onkeyup=e=>held.delete(e.code);window.onblur=()=>held.clear()
+let lastPaint=-100
+function paint(t){
+ if(t-lastPaint>=(round?12:65)){
+  lastPaint=t;ctx=pen;room(period(now()),t)
+  if(round)step(t)
+  else gnome(120,t,['sleeping','sulking'].includes(s.state)?s.state:anim&&t<until?anim:s.state)
+ }
+ requestAnimationFrame(paint)
+}
+function debug(){
+ const d=$('debug');d.hidden=false
+ d.innerHTML='<select aria-label="Скорость"><option>1</option><option>60</option><option>3600</option></select> × '
+ d.firstChild.onchange=e=>{virtual=now();anchor=Date.now();speed=+e.target.value}
+ function btn(label,fn){let b=document.createElement('button');b.textContent=label;b.onclick=fn;d.append(b)}
+ for(let n of [1,8,24])btn('+'+n+' ч',()=>{virtual+=n*H;tick(true);save()})
+ d.append(document.createElement('br'))
+ keys.forEach((k,i)=>{let a=document.createElement('input');a.type='number';a.title=title[i];a.value=Math.round(s.stats[k]);d.append(a)})
+ btn('Задать',()=>{d.querySelectorAll('input').forEach((a,i)=>s.stats[keys[i]]=clamp(+a.value));settle(s,now());refresh();save()})
+ btn('В консоль',()=>console.log(copy(s)))
+}
+function loadGame(){
+ let raw=null
+ try{raw=localStorage.getItem(KEY)}catch{warning='Память недоступна. Экспортируйте игру в настройках.'}
+ let result=restore(raw,now());s=result.data
+ controls();refresh()
+ if(result.error)warning='Сохранение повреждено. Создан новый гном.'
+ if(raw===null||result.error){say('greet');welcome();if(warning)modal.querySelector('small').textContent=warning}
+ else if(now()-s.lastTick>=M)tick(true)
+ else say(s.state==='sulking'?'sulk':s.asleep?'sleeping':period(now())?'greet':'night')
+ if(new URLSearchParams(location.search).get('debug')==='1')debug()
+ requestAnimationFrame(paint)
+}
+loadGame()
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){held.clear();tick();save()}
+ else{if(round)round.last=performance.now();tick(true);save()}
+})
+window.addEventListener('pagehide',save)
+setInterval(save,C.saveSec*1000)
+function nextTalk(){return now()+(C.interval[0]+Math.random()*(C.interval[1]-C.interval[0]))*M/(s.state==='tipsy'?2:1)}
+let talk=nextTalk(),lastSnore=0
+setInterval(()=>{
+ if(document.hidden||choosingName)return
+ tick()
+ if(round||modal.open)return
+ if(s.asleep&&Date.now()-lastSnore>12000){lastSnore=Date.now();tone('sleep')}
+ if(now()>=talk&&speech.hidden){
+  talk=nextTalk()
+  if(!s.asleep){
+   let i=base.findIndex(k=>s.stats[k]<C.low)
+   if(s.state==='sulking')say('sulk')
+   else if(i>=0)say(['thirsty','hungry','sleepy'][i])
+   else if(s.stats.mood>=C.auto)action('joke')
+   else if(!period(now()))say('night')
+  }
+ }
+},1000)
+</script></html>
