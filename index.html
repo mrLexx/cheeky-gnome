@@ -44,7 +44,7 @@ function fresh(t,name='Торин Медобород'){
  flags:{sulkingSince:null,tipsyUntil:null,zeroSince:{}},
  history:{lastFoods:[],recentPhrases:[],drinksWindow:[],pokes:[],tasted:[]},
  counters:{drinks:0,jokesHeard:0,wakeUps:0,night:0,peace:0,rounds:0},
- achievements:{},miniGame:{best:0},settings:{muted:false}}
+ achievements:{},miniGame:{best:0,runBest:0},settings:{muted:false}}
 }
 function migrate(d){
  if(!d||![0,1].includes(d.version)||!Number.isSafeInteger(d.lastTick)||d.lastTick<0||d.lastTick>8e15)throw Error()
@@ -142,6 +142,11 @@ function act(input,kind,t,value){
   else {anim='joking';c.jokesHeard++}break
  case 'play':if(a.energy<C.play){line='miniGameRefuse';ok=false}break
  case 'finish':{
+  if(value.runner){
+   add('energy',-C.cost);add('mood',Math.min(C.cap,value.cleared*C.point))
+   s.miniGame.runBest=Math.max(s.miniGame.runBest,Math.floor(value.distance/10))
+   c.rounds++;break
+  }
   const {beer,food,bad}=value,n=beer+food
   add('energy',-C.cost);add('mood',Math.min(C.cap,n*C.point)-bad*C.bad)
   add('thirst',Math.min(C.supply,beer));add('food',Math.min(C.supply,food))
@@ -159,6 +164,39 @@ function unlock(input){
   if(v>=C.goals[i]&&!s.achievements[i]){s.achievements[i]=true;ids.push(i)}
  })
  return {s,ids}
+}
+function newRun(){
+ return {runner:true,started:false,time:0,distance:0,height:0,vy:0,cleared:0,over:false,
+  obstacles:[{x:243,w:17,h:19}],next:1.55}
+}
+function jump(g){
+ if(g.over||g.height>0||g.vy>0)return false
+ g.started=true;g.vy=320;return true
+}
+function advanceRun(g,dt,random=Math.random){
+ if(!g.started)return
+ // Подшаги не дают проскочить сквозь препятствие на медленном кадре.
+ while(dt>0&&!g.over){
+  const step=Math.min(dt,1/120),speed=Math.min(192,104+g.time*3)
+  dt-=step;g.time+=step;g.distance+=speed*step
+  g.height=Math.max(0,g.height+g.vy*step-460*step*step)
+  g.vy=g.height?g.vy-920*step:0
+  for(const o of g.obstacles){
+   o.x-=speed*step
+   if(o.x<54&&o.x+o.w>34&&g.height+2<o.h){g.over=true;return}
+   if(!o.passed&&o.x+o.w<=34){o.passed=true;g.cleared++}
+  }
+  g.obstacles=g.obstacles.filter(o=>o.x+o.w>-5)
+  g.next-=step
+  if(g.next<=0){
+   const last=g.obstacles.at(-1)
+   if(!last||last.x+last.w<244-speed*.9){
+    const tall=random()<.5
+    g.obstacles.push({x:244,w:tall?15:23,h:tall?25:16})
+    g.next=.98+random()*.55
+   }
+  }
+ }
 }
 const PHRASES={
 greet:'Заходи, раз уж разбудил!|Ну здравствуй, поставщик кренделей!|Сапоги вытри. Бороду я сам.|Усаживайся. Только не на мой ужин.|Я тут главный. Ты за буфетом.|Ты с гостинцами или как всегда?|А вот и мой любимый человек с руками!|Дверь прикрой, пену сдувает.',
@@ -454,14 +492,15 @@ function room(p,t){
  glow(199,133,light?54:31)
 }
 function glow(x,y,r){let g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,'#ffb73266');g.addColorStop(1,'#ff782000');rect(x-r,y-r,2*r,2*r,g)}
-function gnome(x,t,mode){
+function gnome(x,t,mode,stride=null){
  const sleep=mode==='sleeping',back=mode==='sulking',play=mode==='playing',z=play?1:2
  ctx.save();ctx.translate(Math.round(x),play?180:166);ctx.scale(z,z)
- rect(-17,-2,34,3,'#451e2d')
+ if(stride===null)rect(-17,-2,34,3,'#451e2d')
  if(sleep){ctx.translate(-46,-17);ctx.rotate(Math.PI/2)}
  if(back)ctx.translate(0,6)
  for(let i of [-12,2]){
-  box(i,-9,11,9,'#76392c',ink,1);rect(i+2,-4,6,1,'#bb6941')
+  const liftFoot=Math.max(0,i<0?stride:-stride)
+  box(i,-9-liftFoot,11,9,'#76392c',ink,1);rect(i+2,-4-liftFoot,6,1,'#bb6941')
  }
  ctx.translate(mode==='tipsy'?Math.round(3*Math.sin(t/360)):0,Math.round(Math.sin(t/450))-(mode==='joking'?2:0))
  box(-12,-19,25,12,'#267f77');box(-11,-9,23,4,'#723331',ink,1);box(-3,-10,7,5,gold,ink,1)
@@ -483,7 +522,7 @@ function gnome(x,t,mode){
    box(-10,-15+Math.round(Math.sin(t/65)),7,6,palette.p,ink,1)
   }else box(-16,-12,7,6,palette.p,ink,1)
   box(hx-3,hy,7,6,palette.p,ink,1)
-  if(!sleep){box(hx,hy-6,12,12,ink,ink,1);sprite(icons[eating?'eat':'drink'],hx,hy-6)}
+  if(!sleep&&stride===null){box(hx,hy-6,12,12,ink,ink,1);sprite(icons[eating?'eat':'drink'],hx,hy-6)}
  }
  ctx.restore()
  if(sleep||mode==='tipsy'){ctx.fillStyle=cream;ctx.font='bold 10px monospace';ctx.fillText(sleep?'Z z':'Ик!',x+13,108-Math.floor(t/110)%23)}
@@ -556,7 +595,7 @@ function refresh(){
  let awards=unlock(s);s=awards.s
  for(let i of awards.ids){toast('★ '+badges[i]);tone('award')}
  if(awards.ids.length)save()
- $('name').textContent=s.name;$('age').textContent=plural(age(s),['год','года','лет'])+' · Рекорд '+s.miniGame.best
+ $('name').textContent=s.name;$('age').textContent=plural(age(s),['год','года','лет'])+' · Улов '+s.miniGame.best+' · Бег '+s.miniGame.runBest+' м'
  $('sound').replaceChildren(icon(s.settings.muted?'mute':'sound'))
  $('sound').setAttribute('aria-pressed',String(!s.settings.muted))
  keys.forEach(k=>{
@@ -564,16 +603,17 @@ function refresh(){
   el.querySelector('b').style.width=n+'%';el.classList.toggle('low',n<C.low)
  })
  let st=round?'playing':s.state
- $('status').textContent='◆  '+states[st]+(st==='sulking'&&s.asleep?' · Спит':'')
+ $('status').textContent='◆  '+(round?.runner?'Лунная тропа':states[st])+(st==='sulking'&&s.asleep?' · Спит':'')
  $('clock').textContent=['Ночь','Утро','День','Вечер'][period(now())]+' · '+new Date(now()).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})
  $('bed').replaceChildren(icon(s.asleep?'wake':'sleep'),s.asleep?'Разбудить':'Спать')
 }
 function action(kind,v){
- if(round){toast('Сначала долови закуску!');return}
+ if(round?.runner&&!round.started){round=null;$('score').hidden=true;refresh();if(kind==='play'){chooseGame();return}}
+ if(round){toast('Сначала заверши раунд!');return}
  tick()
  const prior=s.state,r=act(s,kind,now(),v);s=r.s
  if(prior!==s.state&&s.state==='tipsy')talk=nextTalk()
- if(kind==='play'&&r.ok)startGame()
+ if(kind==='play'&&r.ok)startGame(v)
  else{
   anim=r.anim;until=performance.now()+1550
   say(r.line);tone(!r.ok||['angry','wokenUp','sulk','sameFood'].includes(r.line)?'bad':kind)
@@ -622,15 +662,93 @@ function controls(){
   el.onclick=()=>{
    if(round||s.asleep&&i!==2)return action(k)
    if(i===1)panel('<h2>Чем угостить?</h2><p>Каждая закуска вызывает жажду (−5).</p>',Object.entries(C.snacks).map(([v,n])=>[v+'  +'+n,()=>{modal.close();action('eat',v)}]))
-   else if(i===3&&s.stats.energy>=C.play)panel('<h2>Лови закусь</h2><p>За 30 секунд поймай как можно больше кружек и кренделей. Морковь портит настроение!</p><p>Веди пальцем по сцене или нажимай слева и справа. На клавиатуре используй ← → или A и D.</p>',[['Поехали!',()=>{modal.close();action('play')}]])
+   else if(i===3&&s.stats.energy>=C.play)chooseGame()
    else action(i===2&&s.asleep?'wake':k)
   };document.querySelector('nav').append(el)
  })
 }
 // Раунд использует время активной вкладки
 let held=new Set(),drag=null
-function startGame(){
- round={x:120,target:120,time:0,last:performance.now(),next:0,items:[],beer:0,food:0,bad:0}
+function chooseGame(){
+ panel('<h2>Мини-игры</h2><p>На раунд нужно 20 бодрости. Расход — 5.</p>'+
+ '<button id="trail" class="primary">Лунная тропа · '+s.miniGame.runBest+' м</button>'+
+ '<p>Перепрыгивай пни и бочки. Беги до первого столкновения. Прыжок — касание сцены, пробел или ↑.</p>'+
+ '<button id="catcher">Лови закусь · '+s.miniGame.best+' очк.</button>'+
+ '<p>За 30 секунд поймай кружки и крендели. Избегай моркови! Веди пальцем, нажимай по сторонам сцены или используй ← → и A/D.</p>')
+ $('trail').onclick=()=>{modal.close();action('play','run')}
+ $('catcher').onclick=()=>{modal.close();action('play')}
+}
+function leap(){
+ if(jump(round))tone('catch')
+}
+function trail(g,t){
+ const d=g.distance
+ rect(0,0,240,184,'#292747')
+ rect(0,53,240,58,'#494277');rect(0,84,240,33,'#93618a')
+ for(let i=0;i<38;i++)rect((i*73+480-d*.025%240)%240,26+i*31%54,i%3?1:2,1,cream)
+ for(let y=-15;y<=15;y++){
+  let w=Math.floor(Math.sqrt(225-y*y))
+  rect(184-w,54+y,2*w+1,1,'#ffdea0')
+ }
+ rect(175,46,5,3,'#f5c282');rect(188,58,8,4,'#f5c282')
+ for(let i=0;i<240;i+=2){
+  let x=(i+d*.09)%106,h=Math.round(Math.abs(x-53)*.92)
+  rect(i,69+h,2,69-h,'#393354')
+  if(h<12)rect(i,69+h,2,12-h+(i%6),'#b2a1c4')
+ }
+ for(let layer of [0,1]){
+  const gap=layer?41:27,c=layer?'#17313f':'#285264'
+  for(let i=-1;i<12;i++){
+   let x=i*gap-(d*(layer ? .46 : .23))%gap
+   let y=layer?151:137
+   rect(x-2,y-35,5,36,c)
+   for(let j=0;j<3;j++)for(let k=0;k<10;k++)
+    rect(x-k-j*2,y-53+j*12+k*2,2*k+j*4+1,2,c)
+  }
+  rect(0,layer?144:133,240,23,c)
+ }
+ rect(0,150,240,34,'#382538');rect(0,150,240,4,'#9bca79');rect(0,154,240,5,'#428574')
+ for(let i=0;i<30;i++){
+  let x=(i*41+240-d%240)%240
+  rect(x,160+i*7%22,3+i%6,2,'#674052')
+  if(i%3===0)rect(x,147,2,4,'#78ae62')
+ }
+ for(const o of g.obstacles){
+  let x=o.x,y=150-o.h
+  box(x,y,o.w,o.h,'#995332',ink,2)
+  for(let i=4;i<o.w-2;i+=5)rect(x+i,y+2,2,o.h-4,'#d0783d')
+  if(o.h===19){
+   for(let a of [3,12])box(x-1,y+a,o.w+2,4,'#b7baca',ink,1)
+  }else{
+   box(x-1,y-1,o.w+2,6,'#ffbd68',ink,1);rect(x+4,y+1,o.w-8,1,'#ab5032')
+   rect(x+o.w-2,146,5,4,'#bb6533')
+  }
+ }
+ rect(30,149,28,2,ink)
+ ctx.save();ctx.translate(0,-30-Math.round(g.height))
+ gnome(44,t,'playing',g.height?4:Math.round(3*Math.sin(d*.24)))
+ ctx.restore()
+ if(!g.started){
+  box(81,87,133,22,'#35253f',gold,1);ctx.font='bold 10px sans-serif';ctx.fillStyle=cream
+  ctx.fillText('Прыжок: тап / пробел',91,101)
+ }
+}
+function stepRun(t){
+ const g=round
+ advanceRun(g,Math.max(0,Math.min(.1,(t-g.last)/1000)));g.last=t
+ trail(g,t)
+ const meters=Math.floor(g.distance/10)
+ $('score').textContent=meters+' м  ·  Рекорд '+Math.max(meters,s.miniGame.runBest)+' м'
+ if(!g.over)return
+ const old=s.miniGame.runBest,before=s.stats.mood
+ s=act(s,'finish',now(),g).s;round=null;held.clear();drag=null
+ $('score').hidden=true;refresh();save();tone(meters>old?'award':'bad')
+ panel('<h2>'+(meters>old?'Новый рекорд!':'Лунная тропа')+' · '+meters+' м</h2>'+
+ '<p>Рекорд '+s.miniGame.runBest+' м · Препятствий пройдено: '+g.cleared+'</p><p>Настроение +'+Math.round(s.stats.mood-before)+'</p>',
+ [['Ещё забег',()=>{modal.close();action('play','run')}],['Мини-игры',chooseGame]])
+}
+function startGame(mode){
+ round=mode==='run'?{...newRun(),last:performance.now()}:{x:120,target:120,time:0,last:performance.now(),next:0,items:[],beer:0,food:0,bad:0}
  clearInterval(typing);speech.hidden=true;$('score').hidden=false;tone('play');world.focus()
 }
 function step(t){
@@ -662,20 +780,27 @@ function step(t){
 function pos(e){let b=world.getBoundingClientRect();return (e.clientX-b.left)*240/b.width}
 world.onpointerdown=e=>{
  if(!round){let b=world.getBoundingClientRect(),y=(e.clientY-b.top)*184/b.height;if(Math.abs(pos(e)-120)<52&&y>=65&&y<180)action('poke');return}
+ if(round.runner){leap();return}
  world.setPointerCapture(e.pointerId);drag=pos(e);round.target=round.x+(drag<120?-38:38)
 }
 world.onpointermove=e=>{if(round&&drag!==null&&Math.abs(pos(e)-drag)>2)round.target=pos(e)}
 world.onlostpointercapture=world.onpointercancel=world.onpointerup=()=>drag=null
 window.onkeydown=e=>{
+ if(round?.runner&&e.code==='Escape'&&!round.started){action('play');return}
+ if(round?.runner&&['Space','ArrowUp','KeyW'].includes(e.code)){
+  e.preventDefault();if(!e.repeat)leap();return
+ }
  if(round&&['KeyA','KeyD','ArrowLeft','ArrowRight'].includes(e.code)){held.add(e.code);e.preventDefault()}
  else if(!round&&e.target===world&&e.key==='Enter')action('poke')
 }
 window.onkeyup=e=>held.delete(e.code);window.onblur=()=>held.clear()
 let lastPaint=-100
 function paint(t){
- if(t-lastPaint>=(round?12:65)){
-  lastPaint=t;ctx=pen;room(period(now()),t)
-  if(round)step(t)
+ if(!document.hidden&&t-lastPaint>=(round?12:65)){
+  lastPaint=t;ctx=pen
+  if(!round?.runner)room(period(now()),t)
+  if(round?.runner)stepRun(t)
+  else if(round)step(t)
   else gnome(120,t,['sleeping','sulking'].includes(s.state)?s.state:anim&&t<until?anim:s.state)
  }
  requestAnimationFrame(paint)

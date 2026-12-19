@@ -18,7 +18,7 @@ function fresh(t,name='Торин Медобород'){
  flags:{sulkingSince:null,tipsyUntil:null,zeroSince:{}},
  history:{lastFoods:[],recentPhrases:[],drinksWindow:[],pokes:[],tasted:[]},
  counters:{drinks:0,jokesHeard:0,wakeUps:0,night:0,peace:0,rounds:0},
- achievements:{},miniGame:{best:0},settings:{muted:false}}
+ achievements:{},miniGame:{best:0,runBest:0},settings:{muted:false}}
 }
 function migrate(d){
  if(!d||![0,1].includes(d.version)||!Number.isSafeInteger(d.lastTick)||d.lastTick<0||d.lastTick>8e15)throw Error()
@@ -116,6 +116,11 @@ function act(input,kind,t,value){
   else {anim='joking';c.jokesHeard++}break
  case 'play':if(a.energy<C.play){line='miniGameRefuse';ok=false}break
  case 'finish':{
+  if(value.runner){
+   add('energy',-C.cost);add('mood',Math.min(C.cap,value.cleared*C.point))
+   s.miniGame.runBest=Math.max(s.miniGame.runBest,Math.floor(value.distance/10))
+   c.rounds++;break
+  }
   const {beer,food,bad}=value,n=beer+food
   add('energy',-C.cost);add('mood',Math.min(C.cap,n*C.point)-bad*C.bad)
   add('thirst',Math.min(C.supply,beer));add('food',Math.min(C.supply,food))
@@ -133,6 +138,39 @@ function unlock(input){
   if(v>=C.goals[i]&&!s.achievements[i]){s.achievements[i]=true;ids.push(i)}
  })
  return {s,ids}
+}
+function newRun(){
+ return {runner:true,started:false,time:0,distance:0,height:0,vy:0,cleared:0,over:false,
+  obstacles:[{x:243,w:17,h:19}],next:1.55}
+}
+function jump(g){
+ if(g.over||g.height>0||g.vy>0)return false
+ g.started=true;g.vy=320;return true
+}
+function advanceRun(g,dt,random=Math.random){
+ if(!g.started)return
+ // Подшаги не дают проскочить сквозь препятствие на медленном кадре.
+ while(dt>0&&!g.over){
+  const step=Math.min(dt,1/120),speed=Math.min(192,104+g.time*3)
+  dt-=step;g.time+=step;g.distance+=speed*step
+  g.height=Math.max(0,g.height+g.vy*step-460*step*step)
+  g.vy=g.height?g.vy-920*step:0
+  for(const o of g.obstacles){
+   o.x-=speed*step
+   if(o.x<54&&o.x+o.w>34&&g.height+2<o.h){g.over=true;return}
+   if(!o.passed&&o.x+o.w<=34){o.passed=true;g.cleared++}
+  }
+  g.obstacles=g.obstacles.filter(o=>o.x+o.w>-5)
+  g.next-=step
+  if(g.next<=0){
+   const last=g.obstacles.at(-1)
+   if(!last||last.x+last.w<244-speed*.9){
+    const tall=random()<.5
+    g.obstacles.push({x:244,w:tall?15:23,h:tall?25:16})
+    g.next=.98+random()*.55
+   }
+  }
+ }
 }
 const t=new Date(2026,1,3,10).getTime(),night=t+12*H
 let count=0,passed=0,log=[]
@@ -172,5 +210,13 @@ check('Смена суток',()=>{let x=night+H,s=advance(fresh(x),x+2*H).s;ret
 check('Перевод часов назад',()=>JSON.stringify(advance(fresh(t),t-H).s)===JSON.stringify(fresh(t)))
 check('Достижение сохраняется',()=>{let s=unlock(act(fresh(t),'drink',t).s).s;return restore(JSON.stringify(s),t).data.achievements[0]})
 check('Исходные данные не изменились',()=>{let s=fresh(t);advance(s,t+H);act(s,'drink',t);return JSON.stringify(s)===JSON.stringify(fresh(t))})
+check('Старое сохранение',()=>{let a=fresh(t);delete a.miniGame.runBest;a.miniGame.best=8;let b=migrate(a);return b.miniGame.runBest===0&&b.miniGame.best===8})
+check('Забег ждёт ввода',()=>{let g=newRun();advanceRun(g,5);return !g.over&&!g.distance})
+check('Нет двойного прыжка',()=>{let g=newRun();jump(g);advanceRun(g,.25);return g.height>40&&!jump(g)})
+check('Приземление',()=>{let g=newRun();jump(g);advanceRun(g,.8);return g.height===0&&jump(g)})
+check('Столкновение',()=>{let g=newRun();jump(g);advanceRun(g,3);return g.over&&g.cleared===0})
+check('Перепрыгнули бочку',()=>{let g=newRun();jump(g);advanceRun(g,1.54);jump(g);advanceRun(g,.65);return !g.over&&g.cleared===1})
+check('Рекорды и награда за бег',()=>{let a=fresh(t);a.miniGame.best=9;let b=act(a,'finish',t,{runner:true,distance:799,cleared:4}).s;return b.miniGame.best===9&&b.miniGame.runBest===79&&b.stats.energy===75&&b.stats.mood===78&&b.counters.rounds===1&&restore(JSON.stringify(b),t).data.miniGame.runBest===79})
+check('Короткий забег сохраняет рекорд',()=>{let a=fresh(t);a.miniGame.runBest=50;return act(a,'finish',t,{runner:true,distance:200,cleared:0}).s.miniGame.runBest===50})
 console.log(passed,count,log.filter(x=>x.startsWith('✗')))
 document.querySelector('h1').textContent='Пройдено '+passed+' из '+count;document.querySelector('pre').textContent=log.join('\n');</script></html>
